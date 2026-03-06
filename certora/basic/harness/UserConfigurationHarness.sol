@@ -2,9 +2,9 @@
 pragma solidity ^0.8.19;
 pragma experimental ABIEncoderV2;
 
-import {UserConfiguration} from '../munged/contracts/protocol/libraries/configuration/UserConfiguration.sol';
-import {DataTypes} from '../munged/contracts/protocol/libraries/types/DataTypes.sol';
-import {PoolStorage} from '../munged/contracts/protocol/pool/PoolStorage.sol';
+import {UserConfiguration} from '../munged/src/contracts/protocol/libraries/configuration/UserConfiguration.sol';
+import {DataTypes} from '../munged/src/contracts/protocol/libraries/types/DataTypes.sol';
+import {PoolStorage} from '../munged/src/contracts/protocol/pool/PoolStorage.sol';
 
 /*
 A wrapper contract for calling functions from the library UserConfiguration.
@@ -18,8 +18,19 @@ contract UserConfigurationHarness is PoolStorage {
   }
 
   //Sets if the user is using as collateral the reserve identified by reserveIndex
-  function setUsingAsCollateral(uint256 reserveIndex, bool _usingAsCollateral) public {
-    UserConfiguration.setUsingAsCollateral(usersConfig, reserveIndex, _usingAsCollateral);
+  function setUsingAsCollateral(
+    uint256 reserveIndex,
+    address asset,
+    address user,
+    bool _usingAsCollateral
+  ) public {
+    UserConfiguration.setUsingAsCollateral(
+      usersConfig,
+      reserveIndex,
+      asset,
+      user,
+      _usingAsCollateral
+    );
   }
 
   // Returns if a user has been using the reserve for borrowing or as collateral

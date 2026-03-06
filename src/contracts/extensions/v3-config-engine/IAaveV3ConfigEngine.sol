@@ -77,7 +77,6 @@ interface IAaveV3ConfigEngine {
    *   borrowCap: 60_000, // 60k AAVE
    *   debtCeiling: 100_000, // 100k USD
    *   liqProtocolFee: 10_00, // 10%
-   *   eModeCategory: 0, // No category
    * }
    */
   struct Listing {
@@ -192,6 +191,7 @@ interface IAaveV3ConfigEngine {
    *   eModeCategory: 1, // ETH correlated
    *   borrowable: EngineFlags.ENABLED,
    *   collateral: EngineFlags.KEEP_CURRENT,
+   *   ltvzero: EngineFlags.KEEP_CURRENT
    * })
    */
   struct AssetEModeUpdate {
@@ -199,6 +199,7 @@ interface IAaveV3ConfigEngine {
     uint8 eModeCategory;
     uint256 borrowable;
     uint256 collateral;
+    uint256 ltvzero;
   }
 
   /**
@@ -217,6 +218,26 @@ interface IAaveV3ConfigEngine {
     uint256 liqThreshold;
     uint256 liqBonus;
     string label;
+  }
+
+  /**
+   * @dev Example (mock):
+   * EModeCategoryUpdate({
+   *   ltv: 60_00,
+   *   liqThreshold: 70_00,
+   *   liqBonus: 3_00,
+   *   label: 'WETH USDC',
+   *   borrowables:[USDC],
+   *   collaterals:[ETH]
+   * })
+   */
+  struct EModeCategoryCreation {
+    uint256 ltv;
+    uint256 liqThreshold;
+    uint256 liqBonus;
+    string label;
+    address[] borrowables;
+    address[] collaterals;
   }
 
   /**
@@ -294,6 +315,13 @@ interface IAaveV3ConfigEngine {
    *   More information on the documentation of the struct.
    */
   function updateBorrowSide(BorrowUpdate[] memory updates) external;
+
+  /**
+   * @notice Performs creation of new e-mode categories, in the Aave pool configured in this engine instance
+   * @param creations `EModeCategoryCreation[]` list of declarative creations containing the new parameters
+   *   More information on the documentation of the struct.
+   */
+  function createEModeCategories(EModeCategoryCreation[] memory creations) external;
 
   /**
    * @notice Performs an update of the e-mode categories, in the Aave pool configured in this engine instance

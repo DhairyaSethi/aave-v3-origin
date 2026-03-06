@@ -10,6 +10,7 @@ import {Testhelpers, IERC20} from './Testhelpers.sol';
 /**
  * Scenario suite for PDP getters.
  */
+/// forge-config: default.isolate = true
 contract ProtocolDataProvider_gas_Tests is Testhelpers {
   // mock users to supply and borrow liquidity
   address user = makeAddr('user');
@@ -17,6 +18,27 @@ contract ProtocolDataProvider_gas_Tests is Testhelpers {
   function test_getReserveConfigurationData() external {
     contracts.protocolDataProvider.getReserveConfigurationData(tokenList.usdx);
     vm.snapshotGasLastCall('ProtocolDataProvider', 'getReserveConfigurationData');
+  }
+
+  function test_getAllReservesTokens() external {
+    contracts.protocolDataProvider.getAllReservesTokens();
+    vm.snapshotGasLastCall('ProtocolDataProvider', 'getAllReservesTokens');
+  }
+
+  function test_getAllATokens() external {
+    contracts.protocolDataProvider.getAllATokens();
+    vm.snapshotGasLastCall('ProtocolDataProvider', 'getAllATokens');
+  }
+
+  // breaks coverage due to stack to deep
+  // function test_getReserveData() external {
+  //   contracts.protocolDataProvider.getReserveData(tokenList.usdx);
+  //   vm.snapshotGasLastCall('ProtocolDataProvider', 'getReserveData');
+  // }
+
+  function test_getReserveDeficit() external {
+    contracts.protocolDataProvider.getReserveDeficit(tokenList.usdx);
+    vm.snapshotGasLastCall('ProtocolDataProvider', 'getReserveDeficit');
   }
 
   function test_getReserveCaps() external {
@@ -60,7 +82,7 @@ contract ProtocolDataProvider_gas_Tests is Testhelpers {
   }
 
   function test_getUserReserveData() external {
-    _supplyOnReserve(user, 1e6, tokenList.usdx);
+    _supply(tokenList.usdx, 1e6, user);
 
     contracts.protocolDataProvider.getUserReserveData(tokenList.usdx, user);
     vm.snapshotGasLastCall('ProtocolDataProvider', 'getUserReserveData');

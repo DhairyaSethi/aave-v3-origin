@@ -13,13 +13,14 @@ import {ReserveConfiguration} from '../configuration/ReserveConfiguration.sol';
 import {UserConfiguration} from '../configuration/UserConfiguration.sol';
 import {EModeConfiguration} from '../configuration/EModeConfiguration.sol';
 import {Errors} from '../helpers/Errors.sol';
-import {WadRayMath} from '../math/WadRayMath.sol';
+import {TokenMath} from '../helpers/TokenMath.sol';
 import {PercentageMath} from '../math/PercentageMath.sol';
 import {DataTypes} from '../types/DataTypes.sol';
 import {ReserveLogic} from './ReserveLogic.sol';
 import {GenericLogic} from './GenericLogic.sol';
-import {SafeCast} from '../../../dependencies/openzeppelin/contracts/SafeCast.sol';
+import {SafeCast} from 'openzeppelin-contracts/contracts/utils/math/SafeCast.sol';
 import {IncentivizedERC20} from '../../tokenization/base/IncentivizedERC20.sol';
+import {MathUtils} from '../math/MathUtils.sol';
 
 /**
  * @title ValidationLogic library
@@ -28,7 +29,7 @@ import {IncentivizedERC20} from '../../tokenization/base/IncentivizedERC20.sol';
  */
 library ValidationLogic {
   using ReserveLogic for DataTypes.ReserveData;
-  using WadRayMath for uint256;
+  using TokenMath for uint256;
   using PercentageMath for uint256;
   using SafeCast for uint256;
   using GPv2SafeERC20 for IERC20;
@@ -51,68 +52,61 @@ library ValidationLogic {
   uint256 public constant HEALTH_FACTOR_LIQUIDATION_THRESHOLD = 1e18;
 
   /**
-   * @dev Role identifier for the role allowed to supply isolated reserves as collateral
-   */
-  bytes32 public constant ISOLATED_COLLATERAL_SUPPLIER_ROLE =
-    keccak256('ISOLATED_COLLATERAL_SUPPLIER');
-
-  /**
    * @notice Validates a supply action.
    * @param reserveCache The cached data of the reserve
-   * @param amount The amount to be supplied
+   * @param scaledAmount The scaledAmount to be supplied
    */
   function validateSupply(
     DataTypes.ReserveCache memory reserveCache,
     DataTypes.ReserveData storage reserve,
-    uint256 amount,
+    uint256 scaledAmount,
     address onBehalfOf
   ) internal view {
-    require(amount != 0, Errors.INVALID_AMOUNT);
+    require(scaledAmount != 0, Errors.InvalidAmount());
 
     (bool isActive, bool isFrozen, , bool isPaused) = reserveCache.reserveConfiguration.getFlags();
-    require(isActive, Errors.RESERVE_INACTIVE);
-    require(!isPaused, Errors.RESERVE_PAUSED);
-    require(!isFrozen, Errors.RESERVE_FROZEN);
-    require(onBehalfOf != reserveCache.aTokenAddress, Errors.SUPPLY_TO_ATOKEN);
+    require(isActive, Errors.ReserveInactive());
+    require(!isPaused, Errors.ReservePaused());
+    require(!isFrozen, Errors.ReserveFrozen());
+    require(onBehalfOf != reserveCache.aTokenAddress, Errors.SupplyToAToken());
 
     uint256 supplyCap = reserveCache.reserveConfiguration.getSupplyCap();
     require(
       supplyCap == 0 ||
-        ((IAToken(reserveCache.aTokenAddress).scaledTotalSupply() +
-          uint256(reserve.accruedToTreasury)).rayMul(reserveCache.nextLiquidityIndex) + amount) <=
+        (
+          (IAToken(reserveCache.aTokenAddress).scaledTotalSupply() +
+            scaledAmount +
+            uint256(reserve.accruedToTreasury)).getATokenBalance(reserveCache.nextLiquidityIndex)
+        ) <=
         supplyCap * (10 ** reserveCache.reserveConfiguration.getDecimals()),
-      Errors.SUPPLY_CAP_EXCEEDED
+      Errors.SupplyCapExceeded()
     );
   }
 
   /**
    * @notice Validates a withdraw action.
    * @param reserveCache The cached data of the reserve
-   * @param amount The amount to be withdrawn
-   * @param userBalance The balance of the user
+   * @param scaledAmount The scaled amount to be withdrawn
+   * @param scaledUserBalance The scaled balance of the user
    */
   function validateWithdraw(
     DataTypes.ReserveCache memory reserveCache,
-    uint256 amount,
-    uint256 userBalance
+    uint256 scaledAmount,
+    uint256 scaledUserBalance
   ) internal pure {
-    require(amount != 0, Errors.INVALID_AMOUNT);
-    require(amount <= userBalance, Errors.NOT_ENOUGH_AVAILABLE_USER_BALANCE);
+    require(scaledAmount != 0, Errors.InvalidAmount());
+    require(scaledAmount <= scaledUserBalance, Errors.NotEnoughAvailableUserBalance());
 
     (bool isActive, , , bool isPaused) = reserveCache.reserveConfiguration.getFlags();
-    require(isActive, Errors.RESERVE_INACTIVE);
-    require(!isPaused, Errors.RESERVE_PAUSED);
+    require(isActive, Errors.ReserveInactive());
+    require(!isPaused, Errors.ReservePaused());
   }
 
   struct ValidateBorrowLocalVars {
-    uint256 currentLtv;
-    uint256 collateralNeededInBaseCurrency;
-    uint256 userCollateralInBaseCurrency;
+    uint256 amount;
     uint256 userDebtInBaseCurrency;
     uint256 availableLiquidity;
-    uint256 healthFactor;
     uint256 totalDebt;
-    uint256 totalSupplyVariableDebt;
     uint256 reserveDecimals;
     uint256 borrowCap;
     uint256 amountInBaseCurrency;
@@ -138,35 +132,45 @@ library ValidationLogic {
     mapping(uint8 => DataTypes.EModeCategory) storage eModeCategories,
     DataTypes.ValidateBorrowParams memory params
   ) internal view {
-    require(params.amount != 0, Errors.INVALID_AMOUNT);
+    require(params.amountScaled != 0, Errors.InvalidAmount());
 
     ValidateBorrowLocalVars memory vars;
+    vars.amount = params.amountScaled.getVTokenBalance(params.reserveCache.nextVariableBorrowIndex);
 
     (vars.isActive, vars.isFrozen, vars.borrowingEnabled, vars.isPaused) = params
       .reserveCache
       .reserveConfiguration
       .getFlags();
 
-    require(vars.isActive, Errors.RESERVE_INACTIVE);
-    require(!vars.isPaused, Errors.RESERVE_PAUSED);
-    require(!vars.isFrozen, Errors.RESERVE_FROZEN);
-    require(vars.borrowingEnabled, Errors.BORROWING_NOT_ENABLED);
+    require(vars.isActive, Errors.ReserveInactive());
+    require(!vars.isPaused, Errors.ReservePaused());
+    require(!vars.isFrozen, Errors.ReserveFrozen());
+    if (params.userEModeCategory != 0) {
+      require(
+        EModeConfiguration.isReserveEnabledOnBitmap(
+          eModeCategories[params.userEModeCategory].borrowableBitmap,
+          reservesData[params.asset].id
+        ),
+        Errors.NotBorrowableInEMode()
+      );
+    } else {
+      require(vars.borrowingEnabled, Errors.BorrowingNotEnabled());
+    }
     require(
-      !params.reserveCache.reserveConfiguration.getIsVirtualAccActive() ||
-        IERC20(params.reserveCache.aTokenAddress).totalSupply() >= params.amount,
-      Errors.INVALID_AMOUNT
+      IERC20(params.reserveCache.aTokenAddress).totalSupply() >= vars.amount,
+      Errors.InvalidAmount()
     );
 
     require(
       params.priceOracleSentinel == address(0) ||
         IPriceOracleSentinel(params.priceOracleSentinel).isBorrowAllowed(),
-      Errors.PRICE_ORACLE_SENTINEL_CHECK_FAILED
+      Errors.PriceOracleSentinelCheckFailed()
     );
 
     //validate interest rate mode
     require(
       params.interestRateMode == DataTypes.InterestRateMode.VARIABLE,
-      Errors.INVALID_INTEREST_RATE_MODE_SELECTED
+      Errors.InvalidInterestRateModeSelected()
     );
 
     vars.reserveDecimals = params.reserveCache.reserveConfiguration.getDecimals();
@@ -176,88 +180,13 @@ library ValidationLogic {
     }
 
     if (vars.borrowCap != 0) {
-      vars.totalSupplyVariableDebt = params.reserveCache.currScaledVariableDebt.rayMul(
-        params.reserveCache.nextVariableBorrowIndex
-      );
-
-      vars.totalDebt = vars.totalSupplyVariableDebt + params.amount;
+      vars.totalDebt = (params.reserveCache.currScaledVariableDebt + params.amountScaled)
+        .getVTokenBalance(params.reserveCache.nextVariableBorrowIndex);
 
       unchecked {
-        require(vars.totalDebt <= vars.borrowCap * vars.assetUnit, Errors.BORROW_CAP_EXCEEDED);
+        require(vars.totalDebt <= vars.borrowCap * vars.assetUnit, Errors.BorrowCapExceeded());
       }
     }
-
-    if (params.isolationModeActive) {
-      // check that the asset being borrowed is borrowable in isolation mode AND
-      // the total exposure is no bigger than the collateral debt ceiling
-      require(
-        params.reserveCache.reserveConfiguration.getBorrowableInIsolation(),
-        Errors.ASSET_NOT_BORROWABLE_IN_ISOLATION
-      );
-
-      require(
-        reservesData[params.isolationModeCollateralAddress].isolationModeTotalDebt +
-          (params.amount /
-            10 ** (vars.reserveDecimals - ReserveConfiguration.DEBT_CEILING_DECIMALS))
-            .toUint128() <=
-          params.isolationModeDebtCeiling,
-        Errors.DEBT_CEILING_EXCEEDED
-      );
-    }
-
-    if (params.userEModeCategory != 0) {
-      require(
-        EModeConfiguration.isReserveEnabledOnBitmap(
-          eModeCategories[params.userEModeCategory].borrowableBitmap,
-          reservesData[params.asset].id
-        ),
-        Errors.NOT_BORROWABLE_IN_EMODE
-      );
-    }
-
-    (
-      vars.userCollateralInBaseCurrency,
-      vars.userDebtInBaseCurrency,
-      vars.currentLtv,
-      ,
-      vars.healthFactor,
-
-    ) = GenericLogic.calculateUserAccountData(
-      reservesData,
-      reservesList,
-      eModeCategories,
-      DataTypes.CalculateUserAccountDataParams({
-        userConfig: params.userConfig,
-        reservesCount: params.reservesCount,
-        user: params.userAddress,
-        oracle: params.oracle,
-        userEModeCategory: params.userEModeCategory
-      })
-    );
-
-    require(vars.userCollateralInBaseCurrency != 0, Errors.COLLATERAL_BALANCE_IS_ZERO);
-    require(vars.currentLtv != 0, Errors.LTV_VALIDATION_FAILED);
-
-    require(
-      vars.healthFactor > HEALTH_FACTOR_LIQUIDATION_THRESHOLD,
-      Errors.HEALTH_FACTOR_LOWER_THAN_LIQUIDATION_THRESHOLD
-    );
-
-    vars.amountInBaseCurrency =
-      IPriceOracleGetter(params.oracle).getAssetPrice(params.asset) *
-      params.amount;
-    unchecked {
-      vars.amountInBaseCurrency /= vars.assetUnit;
-    }
-
-    //add the current already borrowed amount to the amount requested to calculate the total collateral needed.
-    vars.collateralNeededInBaseCurrency = (vars.userDebtInBaseCurrency + vars.amountInBaseCurrency)
-      .percentDiv(vars.currentLtv); //LTV is calculated in percentage
-
-    require(
-      vars.collateralNeededInBaseCurrency <= vars.userCollateralInBaseCurrency,
-      Errors.COLLATERAL_CANNOT_COVER_NEW_BORROW
-    );
 
     if (params.userConfig.isBorrowingAny()) {
       (vars.siloedBorrowingEnabled, vars.siloedBorrowingAddress) = params
@@ -265,11 +194,11 @@ library ValidationLogic {
         .getSiloedBorrowingState(reservesData, reservesList);
 
       if (vars.siloedBorrowingEnabled) {
-        require(vars.siloedBorrowingAddress == params.asset, Errors.SILOED_BORROWING_VIOLATION);
+        require(vars.siloedBorrowingAddress == params.asset, Errors.SiloedBorrowingViolation());
       } else {
         require(
           !params.reserveCache.reserveConfiguration.getSiloedBorrowing(),
-          Errors.SILOED_BORROWING_VIOLATION
+          Errors.SiloedBorrowingViolation()
         );
       }
     }
@@ -277,49 +206,47 @@ library ValidationLogic {
 
   /**
    * @notice Validates a repay action.
+   * @param user The user initiating the repayment
    * @param reserveCache The cached data of the reserve
-   * @param amountSent The amount sent for the repayment. Can be an actual value or uint(-1)
-   * @param onBehalfOf The address of the user msg.sender is repaying for
-   * @param debt The borrow balance of the user
+   * @param amountSent The amount sent for the repayment. Can be an actual value or type(uint256).max
+   * @param onBehalfOf The address of the user sender is repaying for
+   * @param debtScaled The borrow scaled balance of the user
    */
   function validateRepay(
+    address user,
     DataTypes.ReserveCache memory reserveCache,
     uint256 amountSent,
     DataTypes.InterestRateMode interestRateMode,
     address onBehalfOf,
-    uint256 debt
-  ) internal view {
-    require(amountSent != 0, Errors.INVALID_AMOUNT);
+    uint256 debtScaled
+  ) internal pure {
+    require(amountSent != 0, Errors.InvalidAmount());
     require(
       interestRateMode == DataTypes.InterestRateMode.VARIABLE,
-      Errors.INVALID_INTEREST_RATE_MODE_SELECTED
+      Errors.InvalidInterestRateModeSelected()
     );
     require(
-      amountSent != type(uint256).max || msg.sender == onBehalfOf,
-      Errors.NO_EXPLICIT_AMOUNT_TO_REPAY_ON_BEHALF
+      amountSent != type(uint256).max || user == onBehalfOf,
+      Errors.NoExplicitAmountToRepayOnBehalf()
     );
 
     (bool isActive, , , bool isPaused) = reserveCache.reserveConfiguration.getFlags();
-    require(isActive, Errors.RESERVE_INACTIVE);
-    require(!isPaused, Errors.RESERVE_PAUSED);
+    require(isActive, Errors.ReserveInactive());
+    require(!isPaused, Errors.ReservePaused());
 
-    require(debt != 0, Errors.NO_DEBT_OF_SELECTED_TYPE);
+    require(debtScaled != 0, Errors.NoDebtOfSelectedType());
   }
 
   /**
    * @notice Validates the action of setting an asset as collateral.
-   * @param reserveCache The cached data of the reserve
-   * @param userBalance The balance of the user
+   * @param reserveConfig The config of the reserve
    */
   function validateSetUseReserveAsCollateral(
-    DataTypes.ReserveCache memory reserveCache,
-    uint256 userBalance
+    DataTypes.ReserveConfigurationMap memory reserveConfig
   ) internal pure {
-    require(userBalance != 0, Errors.UNDERLYING_BALANCE_ZERO);
-
-    (bool isActive, , , bool isPaused) = reserveCache.reserveConfiguration.getFlags();
-    require(isActive, Errors.RESERVE_INACTIVE);
-    require(!isPaused, Errors.RESERVE_PAUSED);
+    (bool isActive, , , bool isPaused) = reserveConfig.getFlags();
+    require(isActive, Errors.ReserveInactive());
+    require(!isPaused, Errors.ReservePaused());
   }
 
   /**
@@ -333,10 +260,10 @@ library ValidationLogic {
     address[] memory assets,
     uint256[] memory amounts
   ) internal view {
-    require(assets.length == amounts.length, Errors.INCONSISTENT_FLASHLOAN_PARAMS);
+    require(assets.length == amounts.length, Errors.InconsistentFlashloanParams());
     for (uint256 i = 0; i < assets.length; i++) {
       for (uint256 j = i + 1; j < assets.length; j++) {
-        require(assets[i] != assets[j], Errors.INCONSISTENT_FLASHLOAN_PARAMS);
+        require(assets[i] != assets[j], Errors.InconsistentFlashloanParams());
       }
       validateFlashloanSimple(reservesData[assets[i]], amounts[i]);
     }
@@ -351,14 +278,10 @@ library ValidationLogic {
     uint256 amount
   ) internal view {
     DataTypes.ReserveConfigurationMap memory configuration = reserve.configuration;
-    require(!configuration.getPaused(), Errors.RESERVE_PAUSED);
-    require(configuration.getActive(), Errors.RESERVE_INACTIVE);
-    require(configuration.getFlashLoanEnabled(), Errors.FLASHLOAN_DISABLED);
-    require(
-      !configuration.getIsVirtualAccActive() ||
-        IERC20(reserve.aTokenAddress).totalSupply() >= amount,
-      Errors.INVALID_AMOUNT
-    );
+    require(!configuration.getPaused(), Errors.ReservePaused());
+    require(configuration.getActive(), Errors.ReserveInactive());
+    require(configuration.getFlashLoanEnabled(), Errors.FlashloanDisabled());
+    require(IERC20(reserve.aTokenAddress).totalSupply() >= amount, Errors.InvalidAmount());
   }
 
   struct ValidateLiquidationCallLocalVars {
@@ -366,23 +289,24 @@ library ValidationLogic {
     bool collateralReservePaused;
     bool principalReserveActive;
     bool principalReservePaused;
-    bool isCollateralEnabled;
   }
 
   /**
    * @notice Validates the liquidation action.
-   * @param userConfig The user configuration mapping
+   * @param borrowerConfig The user configuration mapping
    * @param collateralReserve The reserve data of the collateral
    * @param debtReserve The reserve data of the debt
    * @param params Additional parameters needed for the validation
    */
   function validateLiquidationCall(
-    DataTypes.UserConfigurationMap storage userConfig,
+    DataTypes.UserConfigurationMap storage borrowerConfig,
     DataTypes.ReserveData storage collateralReserve,
     DataTypes.ReserveData storage debtReserve,
     DataTypes.ValidateLiquidationCallParams memory params
   ) internal view {
     ValidateLiquidationCallLocalVars memory vars;
+
+    require(params.borrower != params.liquidator, Errors.SelfLiquidation());
 
     (vars.collateralReserveActive, , , vars.collateralReservePaused) = collateralReserve
       .configuration
@@ -393,34 +317,33 @@ library ValidationLogic {
       .reserveConfiguration
       .getFlags();
 
-    require(vars.collateralReserveActive && vars.principalReserveActive, Errors.RESERVE_INACTIVE);
-    require(!vars.collateralReservePaused && !vars.principalReservePaused, Errors.RESERVE_PAUSED);
+    require(vars.collateralReserveActive && vars.principalReserveActive, Errors.ReserveInactive());
+    require(!vars.collateralReservePaused && !vars.principalReservePaused, Errors.ReservePaused());
 
     require(
       params.priceOracleSentinel == address(0) ||
         params.healthFactor < MINIMUM_HEALTH_FACTOR_LIQUIDATION_THRESHOLD ||
         IPriceOracleSentinel(params.priceOracleSentinel).isLiquidationAllowed(),
-      Errors.PRICE_ORACLE_SENTINEL_CHECK_FAILED
+      Errors.PriceOracleSentinelCheckFailed()
     );
 
     require(
       collateralReserve.liquidationGracePeriodUntil < uint40(block.timestamp) &&
         debtReserve.liquidationGracePeriodUntil < uint40(block.timestamp),
-      Errors.LIQUIDATION_GRACE_SENTINEL_CHECK_FAILED
+      Errors.LiquidationGraceSentinelCheckFailed()
     );
 
     require(
       params.healthFactor < HEALTH_FACTOR_LIQUIDATION_THRESHOLD,
-      Errors.HEALTH_FACTOR_NOT_BELOW_THRESHOLD
+      Errors.HealthFactorNotBelowThreshold()
     );
 
-    vars.isCollateralEnabled =
-      collateralReserve.configuration.getLiquidationThreshold() != 0 &&
-      userConfig.isUsingAsCollateral(collateralReserve.id);
-
     //if collateral isn't enabled as collateral by user, it cannot be liquidated
-    require(vars.isCollateralEnabled, Errors.COLLATERAL_CANNOT_BE_LIQUIDATED);
-    require(params.totalDebt != 0, Errors.SPECIFIED_CURRENCY_NOT_BORROWED_BY_USER);
+    require(
+      borrowerConfig.isUsingAsCollateral(collateralReserve.id),
+      Errors.CollateralCannotBeLiquidated()
+    );
+    require(params.totalDebt != 0, Errors.SpecifiedCurrencyNotBorrowedByUser());
   }
 
   /**
@@ -431,7 +354,6 @@ library ValidationLogic {
    * @param userConfig The state of the user for the specific reserve
    * @param user The user to validate health factor of
    * @param userEModeCategory The users active efficiency mode category
-   * @param reservesCount The number of available reserves
    * @param oracle The price oracle
    */
   function validateHealthFactor(
@@ -441,7 +363,6 @@ library ValidationLogic {
     DataTypes.UserConfigurationMap memory userConfig,
     address user,
     uint8 userEModeCategory,
-    uint256 reservesCount,
     address oracle
   ) internal view returns (uint256, bool) {
     (, , , , uint256 healthFactor, bool hasZeroLtvCollateral) = GenericLogic
@@ -451,7 +372,6 @@ library ValidationLogic {
         eModeCategories,
         DataTypes.CalculateUserAccountDataParams({
           userConfig: userConfig,
-          reservesCount: reservesCount,
           user: user,
           oracle: oracle,
           userEModeCategory: userEModeCategory
@@ -460,37 +380,86 @@ library ValidationLogic {
 
     require(
       healthFactor >= HEALTH_FACTOR_LIQUIDATION_THRESHOLD,
-      Errors.HEALTH_FACTOR_LOWER_THAN_LIQUIDATION_THRESHOLD
+      Errors.HealthFactorLowerThanLiquidationThreshold()
     );
 
     return (healthFactor, hasZeroLtvCollateral);
   }
 
   /**
-   * @notice Validates the health factor of a user and the ltv of the asset being withdrawn.
+   * @notice Validates the health factor of a user and the ltv of the asset being borrowed.
+   *         The ltv validation is a measure to prevent accidental borrowing close to liquidations.
+   *         Sophisticated users can work around this validation in various ways.
    * @param reservesData The state of all the reserves
    * @param reservesList The addresses of all the active reserves
    * @param eModeCategories The configuration of all the efficiency mode categories
    * @param userConfig The state of the user for the specific reserve
-   * @param asset The asset for which the ltv will be validated
-   * @param from The user from which the aTokens are being transferred
-   * @param reservesCount The number of available reserves
-   * @param oracle The price oracle
+   * @param user The user from which the aTokens are being transferred
    * @param userEModeCategory The users active efficiency mode category
+   * @param oracle The price oracle
    */
   function validateHFAndLtv(
     mapping(address => DataTypes.ReserveData) storage reservesData,
     mapping(uint256 => address) storage reservesList,
     mapping(uint8 => DataTypes.EModeCategory) storage eModeCategories,
     DataTypes.UserConfigurationMap memory userConfig,
+    address user,
+    uint8 userEModeCategory,
+    address oracle
+  ) internal view {
+    (
+      uint256 userCollateralInBaseCurrency,
+      uint256 userDebtInBaseCurrency,
+      uint256 currentLtv,
+      ,
+      uint256 healthFactor,
+
+    ) = GenericLogic.calculateUserAccountData(
+        reservesData,
+        reservesList,
+        eModeCategories,
+        DataTypes.CalculateUserAccountDataParams({
+          userConfig: userConfig,
+          user: user,
+          oracle: oracle,
+          userEModeCategory: userEModeCategory
+        })
+      );
+
+    require(currentLtv != 0, Errors.LtvValidationFailed());
+
+    require(
+      healthFactor >= HEALTH_FACTOR_LIQUIDATION_THRESHOLD,
+      Errors.HealthFactorLowerThanLiquidationThreshold()
+    );
+
+    require(
+      userCollateralInBaseCurrency >= userDebtInBaseCurrency.percentDivCeil(currentLtv),
+      Errors.CollateralCannotCoverNewBorrow()
+    );
+  }
+
+  /**
+   * @notice Validates the health factor of a user and the ltvzero configuration for the asset being withdrawn/transferred or disabled as collateral.
+   * @param reservesData The state of all the reserves
+   * @param reservesList The addresses of all the active reserves
+   * @param eModeCategories The configuration of all the efficiency mode categories
+   * @param userConfig The state of the user for the specific reserve
+   * @param asset The asset for which the ltv will be validated
+   * @param from The user from which the aTokens are being transferred
+   * @param oracle The price oracle
+   * @param userEModeCategory The users active efficiency mode category
+   */
+  function validateHFAndLtvzero(
+    mapping(address => DataTypes.ReserveData) storage reservesData,
+    mapping(uint256 => address) storage reservesList,
+    mapping(uint8 => DataTypes.EModeCategory) storage eModeCategories,
+    DataTypes.UserConfigurationMap memory userConfig,
     address asset,
     address from,
-    uint256 reservesCount,
     address oracle,
     uint8 userEModeCategory
   ) internal view {
-    DataTypes.ReserveData memory reserve = reservesData[asset];
-
     (, bool hasZeroLtvCollateral) = validateHealthFactor(
       reservesData,
       reservesList,
@@ -498,14 +467,21 @@ library ValidationLogic {
       userConfig,
       from,
       userEModeCategory,
-      reservesCount,
       oracle
     );
 
-    require(
-      !hasZeroLtvCollateral || reserve.configuration.getLtv() == 0,
-      Errors.LTV_VALIDATION_FAILED
-    );
+    // If the user has an ltvzero asset, the selected asset must be the ltv0 asset.
+    // This mechanism ensures that a multi-collateral position needs to withdraw/transfer the ltv0 asset first.
+    if (hasZeroLtvCollateral) {
+      require(
+        getUserReserveLtv(
+          reservesData[asset],
+          eModeCategories[userEModeCategory],
+          userEModeCategory
+        ) == 0,
+        Errors.LtvValidationFailed()
+      );
+    }
   }
 
   /**
@@ -513,7 +489,7 @@ library ValidationLogic {
    * @param reserve The reserve object
    */
   function validateTransfer(DataTypes.ReserveData storage reserve) internal view {
-    require(!reserve.configuration.getPaused(), Errors.RESERVE_PAUSED);
+    require(!reserve.configuration.getPaused(), Errors.ReservePaused());
   }
 
   /**
@@ -527,36 +503,38 @@ library ValidationLogic {
     DataTypes.ReserveData storage reserve,
     address asset
   ) internal view {
-    require(asset != address(0), Errors.ZERO_ADDRESS_NOT_VALID);
-    require(reserve.id != 0 || reservesList[0] == asset, Errors.ASSET_NOT_LISTED);
+    require(asset != address(0), Errors.ZeroAddressNotValid());
+    require(reserve.id != 0 || reservesList[0] == asset, Errors.AssetNotListed());
     require(
       IERC20(reserve.variableDebtTokenAddress).totalSupply() == 0,
-      Errors.VARIABLE_DEBT_SUPPLY_NOT_ZERO
+      Errors.VariableDebtSupplyNotZero()
     );
     require(
       IERC20(reserve.aTokenAddress).totalSupply() == 0 && reserve.accruedToTreasury == 0,
-      Errors.UNDERLYING_CLAIMABLE_RIGHTS_NOT_ZERO
+      Errors.UnderlyingClaimableRightsNotZero()
     );
   }
 
   /**
    * @notice Validates the action of setting efficiency mode.
+   * @param reservesData The state of all the reserves
+   * @param reservesList The addresses of all the active reserves
    * @param eModeCategories a mapping storing configurations for all efficiency mode categories
    * @param userConfig the user configuration
-   * @param reservesCount The total number of valid reserves
-   * @param categoryId The id of the category
+   * @param categoryId The id of the users eMode category
    */
   function validateSetUserEMode(
+    mapping(address => DataTypes.ReserveData) storage reservesData,
+    mapping(uint256 => address) storage reservesList,
     mapping(uint8 => DataTypes.EModeCategory) storage eModeCategories,
     DataTypes.UserConfigurationMap memory userConfig,
-    uint256 reservesCount,
     uint8 categoryId
   ) internal view {
     DataTypes.EModeCategory storage eModeCategory = eModeCategories[categoryId];
     // category is invalid if the liq threshold is not set
     require(
       categoryId == 0 || eModeCategory.liquidationThreshold != 0,
-      Errors.INCONSISTENT_EMODE_CATEGORY
+      Errors.InconsistentEModeCategory()
     );
 
     // eMode can always be enabled if the user hasn't supplied anything
@@ -564,18 +542,35 @@ library ValidationLogic {
       return;
     }
 
-    // if user is trying to set another category than default we require that
-    // either the user is not borrowing, or it's borrowing assets of categoryId
-    if (categoryId != 0) {
-      unchecked {
-        for (uint256 i = 0; i < reservesCount; i++) {
-          if (userConfig.isBorrowing(i)) {
-            require(
-              EModeConfiguration.isReserveEnabledOnBitmap(eModeCategory.borrowableBitmap, i),
-              Errors.NOT_BORROWABLE_IN_EMODE
-            );
-          }
+    uint256 i = 0;
+    bool isBorrowed = false;
+    bool isEnabledAsCollateral = false;
+    // the cache is muted inside the iteration and should not be used for other operations
+    uint256 unsafe_cachedUserConfig = userConfig.data;
+
+    // ensure that in the target eMode (even if it's eMode 0), the assets can still be borrowed and be used as collateral
+    unchecked {
+      while (unsafe_cachedUserConfig != 0) {
+        (unsafe_cachedUserConfig, isBorrowed, isEnabledAsCollateral) = UserConfiguration
+          .getNextFlags(unsafe_cachedUserConfig);
+
+        // ensure a user can only enter or exit an eMode if all his borrowed assets can be borrowed in the target state
+        if (isBorrowed) {
+          require(
+            categoryId != 0
+              ? EModeConfiguration.isReserveEnabledOnBitmap(eModeCategory.borrowableBitmap, i)
+              : reservesData[reservesList[i]].configuration.getBorrowingEnabled(),
+            Errors.InvalidDebtInEmode(reservesList[i], categoryId)
+          );
         }
+        // the asset must either be collateral inside or outside of eMode
+        if (isEnabledAsCollateral) {
+          require(
+            getUserReserveLtv(reservesData[reservesList[i]], eModeCategory, categoryId) != 0,
+            Errors.InvalidCollateralInEmode(reservesList[i], categoryId)
+          );
+        }
+        ++i;
       }
     }
   }
@@ -585,17 +580,24 @@ library ValidationLogic {
    * @dev Only possible if the asset has non-zero LTV and the user is not in isolation mode
    * @param reservesData The state of all the reserves
    * @param reservesList The addresses of all the active reserves
+   * @param eModeCategories a mapping storing configurations for all efficiency mode categories
    * @param userConfig the user configuration
    * @param reserveConfig The reserve configuration
+   * @param asset Address of the reserve to be enabled as collateral
+   * @param categoryId The id of the users eMode category
    * @return True if the asset can be activated as collateral, false otherwise
    */
   function validateUseAsCollateral(
     mapping(address => DataTypes.ReserveData) storage reservesData,
     mapping(uint256 => address) storage reservesList,
+    mapping(uint8 => DataTypes.EModeCategory) storage eModeCategories,
     DataTypes.UserConfigurationMap storage userConfig,
-    DataTypes.ReserveConfigurationMap memory reserveConfig
+    DataTypes.ReserveConfigurationMap memory reserveConfig,
+    address asset,
+    uint8 categoryId
   ) internal view returns (bool) {
-    if (reserveConfig.getLtv() == 0) {
+    // asset must have a non zero ltv to be activated as collateral
+    if (getUserReserveLtv(reservesData[asset], eModeCategories[categoryId], categoryId) == 0) {
       return false;
     }
     if (!userConfig.isUsingAsCollateralAny()) {
@@ -607,34 +609,67 @@ library ValidationLogic {
   }
 
   /**
-   * @notice Validates if an asset should be automatically activated as collateral in the following actions: supply,
-   * transfer, mint unbacked, and liquidate
-   * @dev This is used to ensure that isolated assets are not enabled as collateral automatically
+   * @notice Validates if an asset should be automatically activated as collateral in the following actions: supply, transfer.
+   * @dev This is used to ensure that isolated assets are not enabled as collateral automatically.
    * @param reservesData The state of all the reserves
    * @param reservesList The addresses of all the active reserves
+   * @param eModeCategories a mapping storing configurations for all efficiency mode categories
    * @param userConfig the user configuration
    * @param reserveConfig The reserve configuration
+   * @param asset Address of the reserve to be enabled as collateral
+   * @param categoryId The id of the users eMode category
    * @return True if the asset can be activated as collateral, false otherwise
    */
   function validateAutomaticUseAsCollateral(
     mapping(address => DataTypes.ReserveData) storage reservesData,
     mapping(uint256 => address) storage reservesList,
+    mapping(uint8 => DataTypes.EModeCategory) storage eModeCategories,
     DataTypes.UserConfigurationMap storage userConfig,
     DataTypes.ReserveConfigurationMap memory reserveConfig,
-    address aTokenAddress
+    address asset,
+    uint8 categoryId
   ) internal view returns (bool) {
     if (reserveConfig.getDebtCeiling() != 0) {
-      // ensures only the ISOLATED_COLLATERAL_SUPPLIER_ROLE can enable collateral as side-effect of an action
-      IPoolAddressesProvider addressesProvider = IncentivizedERC20(aTokenAddress)
-        .POOL()
-        .ADDRESSES_PROVIDER();
-      if (
-        !IAccessControl(addressesProvider.getACLManager()).hasRole(
-          ISOLATED_COLLATERAL_SUPPLIER_ROLE,
-          msg.sender
-        )
-      ) return false;
+      return false;
     }
-    return validateUseAsCollateral(reservesData, reservesList, userConfig, reserveConfig);
+    return
+      validateUseAsCollateral(
+        reservesData,
+        reservesList,
+        eModeCategories,
+        userConfig,
+        reserveConfig,
+        asset,
+        categoryId
+      );
+  }
+
+  /**
+   * @notice Returns the ltv of the user in the particular reserve
+   * @param reserveData The reserve configuration
+   * @param eModeCategoryData The users eMode category configuration
+   * @param categoryId The id of the users eMode category
+   **/
+  function getUserReserveLtv(
+    DataTypes.ReserveData storage reserveData,
+    DataTypes.EModeCategory storage eModeCategoryData,
+    uint8 categoryId
+  ) internal view returns (uint256) {
+    if (
+      categoryId != 0 &&
+      EModeConfiguration.isReserveEnabledOnBitmap(
+        eModeCategoryData.collateralBitmap,
+        reserveData.id
+      )
+    ) {
+      if (
+        EModeConfiguration.isReserveEnabledOnBitmap(eModeCategoryData.ltvzeroBitmap, reserveData.id)
+      ) {
+        return 0;
+      } else {
+        return eModeCategoryData.ltv;
+      }
+    }
+    return reserveData.configuration.getLtv();
   }
 }

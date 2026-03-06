@@ -14,6 +14,7 @@ import {DataTypes} from '../../src/contracts/protocol/libraries/types/DataTypes.
 /**
  * Scenario suite for statatoken operations.
  */
+/// forge-config: default.isolate = true
 contract StataToken_gas_Tests is Testhelpers {
   StataTokenV2 public stataToken;
 
@@ -60,7 +61,7 @@ contract StataToken_gas_Tests is Testhelpers {
 
   function test_depositATokens() external {
     uint256 amountToDeposit = 1000e8;
-    _supplyOnReserve(address(this), amountToDeposit, tokenList.usdx);
+    _supply(tokenList.usdx, amountToDeposit, address(this));
     DataTypes.ReserveDataLegacy memory reserveData = contracts.poolProxy.getReserveData(
       tokenList.usdx
     );
@@ -75,7 +76,7 @@ contract StataToken_gas_Tests is Testhelpers {
 
   function test_claimRewards() external {
     uint256 amountToDeposit = 1000e8;
-    _supplyOnReserve(address(this), amountToDeposit, tokenList.usdx);
+    _supply(tokenList.usdx, amountToDeposit, address(this));
     DataTypes.ReserveDataLegacy memory reserveData = contracts.poolProxy.getReserveData(
       tokenList.usdx
     );

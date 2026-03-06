@@ -1,39 +1,15 @@
-# Aave V3.2 Origin
+# Aave V3.6 Origin
 
 ![Aave v3.1 Origin_banner](./resources/v3-1-banner.jpeg)
 
-Aave v3.2 complete codebase, Foundry-based.
+Aave v3.6 complete codebase, Foundry-based.
 
-[![Coverage badge](./report/coverage.svg)](https://aave-dao.github.io/aave-v3-origin)
+[![codecov](https://codecov.io/gh/aave-dao/aave-v3-origin/graph/badge.svg?token=6HX4NXCNIQ)](https://codecov.io/gh/aave-dao/aave-v3-origin)
 <br>
 
-## Dependencies
+## Contributing
 
-- Foundry, [how-to install](https://book.getfoundry.sh/getting-started/installation) (we recommend also update to the last version with `foundryup`)
-- Lcov
-  - Optional, only needed for coverage testing
-  - For Ubuntu, you can install via `apt install lcov`
-  - For Mac, you can install via `brew install lcov`
-
-<br>
-
-## Setup
-
-```sh
-cp .env.example .env
-
-forge install
-
-# required for tests & linting
-npm install
-```
-
-<br>
-
-## Tests
-
-- To run the full test suite: `make test`
-- To re-generate the coverage report: `make coverage`
+If you're interested in contributing, please read the [contributing docs](/.github/CONTRIBUTING.md) **before submitting a pull request**.
 
 <br>
 
@@ -41,16 +17,19 @@ npm install
 
 - [Aave v3 technical Paper](./docs/Aave_V3_Technical_Paper.pdf)
 - [v3 to v3.0.2 production upgrade](https://github.com/bgd-labs/proposal-3.0.2-upgrade/blob/main/README.md)
-- [Aave v3.1 features](./docs/Aave-v3.1-features.md)
+- [Aave v3.1 features](./docs/3.1/Aave-v3.1-features.md)
 - [Aave v3.2 features](./docs/3.2/Aave-v3.2-features.md)
-- [v3.1 to v3.2.0 production upgrade](https://github.com/bgd-labs/protocol-3.2.0-upgrade/blob/main/README.md)
+- [Aave v3.3 features](./docs/3.3/Aave-v3.3-features.md)
+- [Aave v3.4 features](./docs/3.4/Aave-v3.4-features.md)
+- [Aave v3.5 features](./docs/3.5/Aave-v3.5-features.md)
+- [Aave v3.6 features](./docs/3.6/Aave-v3.6-features.md)
+- [v3.1 to v3.2 production upgrade](https://github.com/bgd-labs/protocol-3.2.0-upgrade/blob/main/README.md)
+- [v3.2 to v3.3 production upgrade](https://github.com/bgd-labs/protocol-3.3.0-upgrade/blob/main/README.md)
 - [Set Ltv to 0 on Freeze Feature State diagram](./docs/freeze-ltv0-states.png)
 
 <br>
 
 ## Security
-
-Aave v3.1 is an upgraded version of Aave v3, more precisely on top of the initial Aave v3 release and a follow-up 3.0.2 later update.
 
 The following are the security procedures historically applied to Aave v3.X versions.
 
@@ -119,6 +98,40 @@ In addition, Enigma Dark has adapted the Foundry-based fuzzing [invariant suite]
 
 <br>
 
+**-> Aave v3.4 - June 2025**
+
+#### Removal of custom GHO. Addition of Multicall & Position manager
+
+- [Certora v3.4](./audits/2025-06-11_Certora_Aave-v3.4_Report.pdf), [Certora v3.4 AIP](./audits/2025-06-11_Certora_Aave-v3.4_AIP_Report.pdf)
+- [StErMi v3.4](./audits/2025-06-11_Stermi_Aave-v3.4_Report.pdf), [StErMi v3.4 AIP](./audits/2025-06-11_Stermi_Aave-v3.4_AIP_Report.pdf)
+- [Blackthorn](./audits/2025-06-12_Blackthorn-v3.4_Report.pdf)
+- [Enigma](./audits/2025-05-13_Enigma_Aave-v3.4.pdf)
+
+<br>
+
+**-> Aave v3.5 - July 2025**
+
+#### Predictable rounding
+
+- [Certora](./audits/2025-07-14_Certora_AaveV3.5.pdf)
+- [StErMi](./audits/2025-07-17_StErMi_Aave-v3.5.md)
+- [Mixbytes](./audits/2025-07-18_MixBytes_AaveV3.5.pdf)
+- [ABDK](./audits/2025-07-17_ABDK_Aave-v3.5.pdf)
+
+<br>
+
+**-> Aave v3.6 - November 2025**
+
+#### Decouple default reserve configuration from eMode settings
+
+- [Blackthorn](./audits/2025-11-16_Blackthorn_Aave-v3.6.pdf)
+- [Certora](./audits/2025-11-18_Certora_Aave-v3.6.pdf)
+- [MixBytes](./audits/2025-11-18_MixBytes_Aave-v3.6.pdf)
+- [Savant](./audits/2025-11-18_Savant_Aave-v3.6.pdf)
+- [Pashov](./audits/2025-11-29_Pashov_Aave-v3.6.pdf)
+
+<br>
+
 ### Bug bounty
 
 This repository will be subjected to [this bug bounty](https://immunefi.com/bounty/aave/) once the Aave Governance upgrades the smart contracts in the applicable production instances.
@@ -127,7 +140,7 @@ This repository will be subjected to [this bug bounty](https://immunefi.com/boun
 
 ## License
 
-Copyright © 2024, Aave DAO, represented by its governance smart contracts.
+Copyright © 2025, Aave DAO, represented by its governance smart contracts.
 
 The [BUSL1.1](./LICENSE) license of this repository allows for any usage of the software, if respecting the Additional Use Grant limitations, forbidding any use case damaging anyhow the Aave DAO's interests.
 Interfaces and other components required for integrations are explicitly MIT licensed.
